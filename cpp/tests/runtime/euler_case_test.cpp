@@ -1,6 +1,8 @@
 #include <cmath>
 #include <filesystem>
+#include <stdexcept>
 
+#include "wasl/case/case_validation.hpp"
 #include "wasl/case/euler_case.hpp"
 #include "wasl/equations/euler/primitive.hpp"
 #include "wasl/io/checkpoint.hpp"
@@ -59,9 +61,39 @@ bool constant(const wasl::Checkpoint &checkpoint, const wasl::EulerConserved &st
   return true;
 }
 
+bool is_rejected(const wasl::EulerCase &config) {
+  try {
+    wasl::validate_euler_case(config);
+  } catch (const std::runtime_error &) {
+    return true;
+  }
+  return false;
+}
+
+// Sine and vortex regions fit one dimension each and must stay physical. With a
+// unit free stream the vortex core reaches zero temperature at an amplitude of
+// 2 pi sqrt(7 / e) = 10.08.
+bool smooth_regions_are_validated() {
+  using Shape = wasl::EulerRegion::Shape;
+  const wasl::EulerPrimitive unit{1.0, 0.0, 0.0, 1.0};
+  const auto with_region = [&](int dimensions, Shape shape, double amplitude) {
+    auto result = config("mesh.h5", "output", dimensions);
+    result.initial_regions.push_back({shape, 0, 0, 0.5, 0.5, 0.1, unit, amplitude});
+    return result;
+  };
+  return !is_rejected(with_region(1, Shape::sine, 0.9)) &&
+         is_rejected(with_region(1, Shape::sine, 1.0)) &&
+         is_rejected(with_region(2, Shape::sine, 0.2)) &&
+         !is_rejected(with_region(2, Shape::vortex, 10.0)) &&
+         is_rejected(with_region(2, Shape::vortex, 10.1)) &&
+         is_rejected(with_region(1, Shape::vortex, 1.0));
+}
+
 } // namespace
 
 int main() {
+  if (!smooth_regions_are_validated())
+    return 1;
   const auto root = std::filesystem::temp_directory_path() / "wasl-euler-case-test";
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root);

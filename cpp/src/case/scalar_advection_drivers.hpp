@@ -4,8 +4,8 @@
 #pragma once
 
 #include "wasl/case/case_mesh.hpp"
+#include "wasl/case/case_runner.hpp"
 #include "wasl/case/scalar_advection_case.hpp"
-#include "wasl/case/serial_case_runner.hpp"
 #include "wasl/case/simulation_summary.hpp"
 
 namespace wasl {
@@ -20,6 +20,6 @@ SimulationSummary run_distributed_line_scalar_advection(const ScalarAdvectionCas
                                                         const CaseMesh &mesh);
 
 // Layout conversions and diagnostics shared by both serial scalar drivers.
-template <typename Mesh> void add_scalar_state_operations(SerialCaseModel &model, const Mesh &mesh);
+template <typename Mesh> void add_scalar_state_operations(CaseModel &model, const Mesh &mesh);
 
 } // namespace wasl

@@ -6,7 +6,7 @@ with WENO limiting on unstructured meshes.
 It runs modal RKDG with SSP-RK3 on unstructured 1D Gmsh line meshes and
 straight-sided 2D triangles, for scalar advection and compressible Euler with
 characteristic WENO and positivity limiting. Two-rank MPI execution is
-available for 1D scalar advection.
+available for 1D scalar advection and 2D Euler.
 
 ## Quick start
 
@@ -31,6 +31,19 @@ cargo run -p wasl-cli -- check cases/tutorials/advection/line-pulse
 cargo run -p wasl-cli -- mesh prepare source.msh prepared.h5
 ```
 
+Then run and verify a first 1D and a first 2D case. No mesh generator is needed:
+
+```bash
+cargo build -p wasl-cli
+python3 scripts/convergence.py target/debug/wasl-cli \
+  cases/tutorials/advection/smooth-periodic
+python3 scripts/convergence.py target/debug/wasl-cli \
+  cases/tutorials/euler/isentropic-vortex
+```
+
+[`cases/tutorials`](cases/tutorials/README.md) lists every tutorial, from inflow
+advection to a supersonic wedge and a partitioned vortex.
+
 Two-rank CPU cases use the opt-in MPI bridge and `parallel.type = "mpi"`:
 
 ```bash
@@ -50,6 +63,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
 
 ## Documentation
 
+- [`cases/tutorials`](cases/tutorials/README.md): runnable, verified cases.
 - [`docs/BUILDING.md`](docs/BUILDING.md): dependencies, build, and presets.
 - [`docs/CASE_FORMAT.md`](docs/CASE_FORMAT.md): case directory and TOML files.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): boundaries, data flow, and

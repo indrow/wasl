@@ -8,14 +8,13 @@
 // The header is MPI-only and is compiled solely into targets built with
 // WASL_ENABLE_MPI; in_process_halo_exchange.hpp remains the CPU-CI oracle.
 //
-// Coefficient layout is U[variable][mode][element] with the element axis laid
-// out as owned elements then ghost elements, matching the oracle. The residual
-// reads a neighbor's modes directly for a partition-boundary face, so this
-// exchange only has to fill ghost coefficients; no residual change is needed.
+// The element axis holds owned elements then ghost elements, matching the
+// oracle, and HaloLayout locates each element's values. The residual reads a
+// neighbor's modes directly for a partition-boundary face, so this exchange
+// only has to fill ghost coefficients; no residual change is needed.
 
 #pragma once
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -23,38 +22,35 @@
 
 #include <mpi.h>
 
+#include "wasl/communication/halo_layout.hpp"
 #include "wasl/communication/halo_schedule.hpp"
 
 namespace wasl {
 
-// One round of host-staged nonblocking halo exchange for a single variable.
-// Posts Irecv first, then Isend. The caller may do local work between start()
-// and finish(), which waits and unpacks received buffers into ghost slots.
-//
-// ranks is the MPI communicator (typically MPI_COMM_WORLD). tag disambiguates
-// concurrent exchanges (one variable at a time here, so a fixed tag is fine).
+// One round of host-staged nonblocking halo exchange of every component of each
+// scheduled element. Posts Irecv first, then Isend. The caller may do local work
+// between start() and finish(), which waits and unpacks received buffers into
+// ghost slots. Rounds never overlap, so a fixed tag is enough. The schedule and
+// index map must outlive the exchange.
 class HostStagedHaloExchange {
 public:
-  HostStagedHaloExchange(MPI_Comm comm, const HaloSchedule &schedule, std::size_t mode_count,
-                         std::size_t variable_offset, std::size_t variable_stride,
+  HostStagedHaloExchange(MPI_Comm comm, const HaloSchedule &schedule, const HaloLayout &layout,
                          const std::map<std::int32_t, std::int32_t> &global_to_local)
-      : comm_(comm), schedule_(schedule), mode_count_(mode_count),
-        variable_offset_(variable_offset), variable_stride_(variable_stride),
-        global_to_local_(global_to_local) {
+      : comm_(comm), schedule_(schedule), layout_(layout), global_to_local_(global_to_local) {
     int flag = 0;
     MPI_Initialized(&flag);
     mpi_ready_ = flag != 0;
     // Size persistent send/recv buffers from the schedule.
     for (const auto &send : schedule_.sends) {
-      send_buffers_.push_back(std::vector<double>(send.elements.size() * mode_count_));
+      send_buffers_.push_back(std::vector<double>(send.elements.size() * layout_.component_count));
     }
     for (const auto &recv : schedule_.recvs) {
-      recv_buffers_.push_back(std::vector<double>(recv.elements.size() * mode_count_));
+      recv_buffers_.push_back(std::vector<double>(recv.elements.size() * layout_.component_count));
     }
   }
 
   // Start the exchange: post receives, pack owned coefficients, post sends.
-  // coefficients is this rank's full U[variable][mode][element] array.
+  // coefficients is this rank's full array of owned and ghost elements.
   void start(const double *coefficients) {
     if (!mpi_ready_)
       return;
@@ -74,10 +70,9 @@ public:
       for (std::size_t k = 0; k < send.elements.size(); ++k) {
         // send.elements[k] is a global index; translate to this rank's local
         // (owned) layout before reading the source coefficients.
-        const auto local = global_to_local_.at(send.elements[k]);
-        const auto *src =
-            coefficients + variable_offset_ + static_cast<std::size_t>(local) * variable_stride_;
-        std::copy_n(src, mode_count_, buf.data() + k * mode_count_);
+        const auto local = static_cast<std::size_t>(global_to_local_.at(send.elements[k]));
+        for (std::size_t c = 0; c < layout_.component_count; ++c)
+          buf[k * layout_.component_count + c] = coefficients[layout_.index(c, local)];
       }
       requests_.push_back(MPI_REQUEST_NULL);
       MPI_Isend(buf.data(), static_cast<int>(buf.size()), MPI_DOUBLE, send.to_rank, kTag, comm_,
@@ -97,10 +92,9 @@ public:
       for (std::size_t k = 0; k < recv.elements.size(); ++k) {
         // A missing ghost slot means the schedule and local layout disagree;
         // fail loudly instead of leaving stale ghost coefficients.
-        const auto local = global_to_local_.at(recv.elements[k]);
-        auto *dst =
-            coefficients + variable_offset_ + static_cast<std::size_t>(local) * variable_stride_;
-        std::copy_n(buf.data() + k * mode_count_, mode_count_, dst);
+        const auto local = static_cast<std::size_t>(global_to_local_.at(recv.elements[k]));
+        for (std::size_t c = 0; c < layout_.component_count; ++c)
+          coefficients[layout_.index(c, local)] = buf[k * layout_.component_count + c];
       }
     }
   }
@@ -109,9 +103,7 @@ private:
   static constexpr int kTag = 42;
   MPI_Comm comm_;
   const HaloSchedule &schedule_;
-  std::size_t mode_count_;
-  std::size_t variable_offset_;
-  std::size_t variable_stride_;
+  HaloLayout layout_;
   const std::map<std::int32_t, std::int32_t> &global_to_local_;
   std::vector<std::vector<double>> send_buffers_;
   std::vector<std::vector<double>> recv_buffers_;

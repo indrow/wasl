@@ -1,0 +1,18 @@
+format_version = 1
+representation = "primitive"
+
+# density = 1.0 + 0.2 sin(2 pi x) at uniform velocity and pressure.
+[[regions]]
+name = "wave"
+where = "sine"
+density = 1.0
+velocity = [1.0]
+pressure = 1.0
+value = 0.2
+
+[[regions]]
+name = "background"
+where = "default"
+density = 1.0
+velocity = [1.0]
+pressure = 1.0

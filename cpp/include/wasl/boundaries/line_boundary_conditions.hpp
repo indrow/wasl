@@ -1,32 +1,21 @@
-// Per-end boundary conditions for 1D scalar advection.
+// Per-end boundary conditions of a line mesh, and their scalar-advection
+// exterior.
 //
 // A line mesh has exactly two boundary faces: the left end (outward normal -1)
-// and the right end (outward normal +1). Each end is periodic, inflow, or
-// outflow:
-//   periodic  wraps to the opposite end's trace; both ends must be periodic.
-//   inflow    prescribes a fixed exterior state. Where the wind blows outward
-//             the upwind flux selects the interior trace, so the value is
-//             unused there.
-//   outflow   copies the owner's own trace (zero gradient), so waves leave
-//             freely.
-// The exterior is recomputed from each stage's coefficients, so boundary values
-// are applied at every SSP-RK3 stage.
+// and the right end (outward normal +1). Periodic conditions apply to both ends
+// together. The exterior is recomputed from each stage's coefficients, so
+// boundary values are applied at every SSP-RK3 stage.
 
 #pragma once
 
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
 
+#include "wasl/boundaries/boundary_condition.hpp"
 #include "wasl/boundaries/line_exterior.hpp"
 
 namespace wasl {
-
-enum class BoundaryKind { periodic, inflow, outflow };
-
-struct BoundaryCondition {
-  BoundaryKind kind = BoundaryKind::periodic;
-  double value = 0.0; // inflow state; unused otherwise
-};
 
 struct LineBoundaryConditions {
   BoundaryCondition left;
@@ -35,6 +24,9 @@ struct LineBoundaryConditions {
 
 inline ExteriorFunction make_line_boundary_exterior(const LineMesh &mesh, int polynomial_order,
                                                     LineBoundaryConditions conditions) {
+  if (conditions.left.kind == BoundaryKind::slip_wall ||
+      conditions.right.kind == BoundaryKind::slip_wall)
+    throw std::invalid_argument("line scalar exterior: slip walls need a momentum");
   return make_line_exterior(
       mesh, polynomial_order,
       [&mesh, polynomial_order, conditions](const std::vector<double> &coefficients,

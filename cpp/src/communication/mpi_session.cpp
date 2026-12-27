@@ -37,12 +37,28 @@ int world_size() {
   return size;
 }
 
-void world_barrier() { MPI_Barrier(MPI_COMM_WORLD); }
-
 double world_sum(double value) {
   double result = 0.0;
   MPI_Allreduce(&value, &result, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   return result;
+}
+
+double world_max(double value) {
+  double result = 0.0;
+  MPI_Allreduce(&value, &result, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  return result;
+}
+
+bool world_agree(bool ok) {
+  const int local = ok ? 1 : 0;
+  int result = 0;
+  MPI_Allreduce(&local, &result, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  return result != 0;
+}
+
+void require_two_ranks(const std::string &operation) {
+  if (world_size() != 2)
+    throw std::runtime_error(operation + ": exactly two ranks are required");
 }
 
 std::string broadcast_from_root(std::string value) {

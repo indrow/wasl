@@ -69,6 +69,20 @@ U[2] = y-momentum
 U[3] = total energy
 ```
 
+## Boundary states
+
+A boundary face passes its owner's trace as the left state and an exterior state as
+the right state to the same numerical flux as an interior face, at every
+Runge-Kutta stage. The exterior state is the periodic donor's trace, the prescribed
+inflow state, the owner's own trace (outflow), or the owner's trace with mirrored
+normal momentum (slip wall).
+
+## Rotating velocity
+
+A solid-body rotation about `(x_c, y_c)` adds
+`(-omega (y - y_c), omega (x - x_c))` to the uniform velocity. Positive `omega` is
+counterclockwise.
+
 ## Precision
 
 - `double` is the reference precision.

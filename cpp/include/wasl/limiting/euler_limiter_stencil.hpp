@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "wasl/boundaries/periodic_triangle_trace.hpp"
 #include "wasl/mesh/line/line_mesh.hpp"
 #include "wasl/mesh/triangle/triangle_mesh.hpp"
 
@@ -59,11 +60,11 @@ enum class LineEnds { periodic, open };
 EulerLimiterStencil make_euler_limiter_stencil(const LineMesh &mesh, int polynomial_order,
                                                LineEnds ends);
 
-// Triangle elements use up to three edge neighbors. periodic_donors, packed
-// [face][edge point] as in PeriodicTriangleTrace, supplies boundary neighbors
-// when non-empty. Check points are the volume and edge quadrature points.
+// Triangle elements use up to three edge neighbors. The periodic trace supplies
+// neighbors across periodic boundary faces; an empty trace leaves boundary
+// elements with their interior neighbors. Check points are the volume and edge
+// quadrature points.
 EulerLimiterStencil make_euler_limiter_stencil(const TriangleMesh &mesh, int polynomial_order,
-                                               const std::vector<std::int32_t> &periodic_donors,
-                                               int edge_point_count);
+                                               const PeriodicTriangleTrace &trace);
 
 } // namespace wasl

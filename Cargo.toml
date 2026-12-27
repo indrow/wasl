@@ -1,3 +1,8 @@
 [workspace]
 members = ["apps/wasl-cli", "crates/wasl-bridge"]
 resolver = "2"
+
+# The bridge carries the C++ solver. Optimize it in dev builds too, so the
+# tutorial verifiers finish in seconds; the Rust code stays unoptimized.
+[profile.dev.package.wasl-bridge]
+opt-level = 2

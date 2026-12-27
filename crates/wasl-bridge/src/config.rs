@@ -45,6 +45,17 @@ pub struct Equation {
     pub velocity: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub heat_capacity_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<Rotation>,
+}
+
+/// Solid-body rotation added to a 2D scalar-advection velocity, in radians per
+/// unit time, counterclockwise.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rotation {
+    pub center: Vec<f64>,
+    pub angular_velocity: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -180,6 +191,13 @@ pub struct Boundary {
     /// Prescribed exterior state of a scalar inflow boundary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
+    /// Prescribed primitive exterior state of an Euler inflow boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub density: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub velocity: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pressure: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -204,6 +222,7 @@ pub struct Region {
     pub center: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
+    /// Scalar state, or the density amplitude of an Euler sine region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,6 +231,9 @@ pub struct Region {
     pub velocity: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure: Option<f64>,
+    /// Swirl strength of an Euler vortex region.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strength: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -269,6 +291,134 @@ pub(crate) fn one_of(value: &str, supported: &[&str], field: &str) -> Result<(),
     Ok(())
 }
 
+/// A complete Euler primitive state: positive density and pressure plus one
+/// finite velocity per dimension.
+fn is_primitive_state(
+    density: Option<f64>,
+    velocity: Option<&[f64]>,
+    pressure: Option<f64>,
+    dimensions: usize,
+) -> bool {
+    let positive = |value: Option<f64>| value.is_some_and(|value| value.is_finite() && value > 0.0);
+    positive(density)
+        && positive(pressure)
+        && velocity.is_some_and(|values| {
+            values.len() == dimensions && values.iter().all(|value| value.is_finite())
+        })
+}
+
+fn check_rotation(equation: &Equation) -> Result<(), String> {
+    let Some(rotation) = &equation.rotation else {
+        return Ok(());
+    };
+    if equation.kind != "scalar_advection" || equation.dimensions != 2 {
+        return Err("equation.rotation: valid for 2D scalar advection only".into());
+    }
+    if rotation.center.len() != 2 || rotation.center.iter().any(|value| !value.is_finite()) {
+        return Err("equation.rotation.center: must contain two finite values".into());
+    }
+    if !rotation.angular_velocity.is_finite() {
+        return Err("equation.rotation.angular_velocity: must be finite".into());
+    }
+    Ok(())
+}
+
+/// The prescribed state of one boundary: scalar inflow takes `value`, Euler
+/// inflow a primitive state, and every other condition takes neither.
+fn check_boundary_state(
+    name: &str,
+    boundary: &Boundary,
+    equation: &Equation,
+) -> Result<(), String> {
+    let scalar = equation.kind == "scalar_advection";
+    if boundary.kind == "slip_wall" && scalar {
+        return Err(format!("boundaries.{name}.type: slip_wall requires Euler"));
+    }
+    let scalar_inflow = boundary.kind == "inflow" && scalar;
+    match boundary.value {
+        Some(_) if !scalar_inflow => {
+            return Err(format!(
+                "boundaries.{name}.value: valid for scalar-advection inflow only"
+            ));
+        }
+        Some(value) if !value.is_finite() => {
+            return Err(format!("boundaries.{name}.value: must be finite"));
+        }
+        None if scalar_inflow => {
+            return Err(format!(
+                "boundaries.{name}.value: scalar-advection inflow requires a value"
+            ));
+        }
+        _ => {}
+    }
+    let euler_inflow = boundary.kind == "inflow" && !scalar;
+    let has_state =
+        boundary.density.is_some() || boundary.velocity.is_some() || boundary.pressure.is_some();
+    if has_state && !euler_inflow {
+        return Err(format!(
+            "boundaries.{name}: density, velocity, and pressure are valid for Euler inflow only"
+        ));
+    }
+    if euler_inflow
+        && !is_primitive_state(
+            boundary.density,
+            boundary.velocity.as_deref(),
+            boundary.pressure,
+            equation.dimensions,
+        )
+    {
+        return Err(format!("boundaries.{name}: Euler inflow requires positive density and pressure plus one finite velocity per dimension"));
+    }
+    Ok(())
+}
+
+/// The state fields of one initial region for its equation and shape.
+fn check_region_state(index: usize, region: &Region, equation: &Equation) -> Result<(), String> {
+    let field = format!("initial.regions[{index}]");
+    if region.strength.is_some() && region.where_ != "vortex" {
+        return Err(format!("{field}.strength: valid for vortex only"));
+    }
+    if equation.kind == "scalar_advection" {
+        if region.value.map_or(true, |value| !value.is_finite()) {
+            return Err(format!("{field}.value: must be finite"));
+        }
+        if region.density.is_some() || region.velocity.is_some() || region.pressure.is_some() {
+            return Err(format!("{field}: scalar state accepts value only"));
+        }
+        if region.where_ == "vortex" {
+            return Err(format!("{field}.where: vortex requires Euler"));
+        }
+        return Ok(());
+    }
+    if !is_primitive_state(
+        region.density,
+        region.velocity.as_deref(),
+        region.pressure,
+        equation.dimensions,
+    ) {
+        return Err(format!("{field}: Euler primitive state requires positive density and pressure plus one finite velocity per dimension"));
+    }
+    match (region.where_.as_str(), region.value) {
+        ("cone", _) => Err(format!("{field}.where: cone requires scalar advection")),
+        ("sine", _) if equation.dimensions != 1 => {
+            Err(format!("{field}: an Euler sine requires a 1D equation"))
+        }
+        ("sine", Some(value)) if value.is_finite() && value.abs() < region.density.unwrap() => {
+            Ok(())
+        }
+        ("sine", _) => Err(format!(
+            "{field}.value: an Euler sine requires a finite amplitude below the density"
+        )),
+        (_, Some(_)) => Err(format!(
+            "{field}.value: Euler accepts a value for sine only"
+        )),
+        ("vortex", None) if !region.strength.is_some_and(f64::is_finite) => {
+            Err(format!("{field}.strength: vortex requires a finite value"))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn load_case(case: &Path) -> Result<EffectiveConfig, String> {
     let root: CaseFile = parse(case, "case.toml", "case")?;
     version(root.format_version, "case")?;
@@ -321,6 +471,7 @@ pub fn load_case(case: &Path) -> Result<EffectiveConfig, String> {
             "equation.heat_capacity_ratio: Euler requires a finite value greater than 1".into(),
         );
     }
+    check_rotation(&physics.equation)?;
     one_of(&numerics.dg.formulation, &["weak"], "dg.formulation")?;
     let basis = if physics.equation.dimensions == 1 {
         "modal_legendre"
@@ -428,24 +579,7 @@ pub fn load_case(case: &Path) -> Result<EffectiveConfig, String> {
                 }
             }
         }
-        let scalar_inflow =
-            boundary.kind == "inflow" && physics.equation.kind == "scalar_advection";
-        match boundary.value {
-            Some(_) if !scalar_inflow => {
-                return Err(format!(
-                    "boundaries.{name}.value: valid for scalar-advection inflow only"
-                ));
-            }
-            Some(value) if !value.is_finite() => {
-                return Err(format!("boundaries.{name}.value: must be finite"));
-            }
-            None if scalar_inflow => {
-                return Err(format!(
-                    "boundaries.{name}.value: scalar-advection inflow requires a value"
-                ));
-            }
-            _ => {}
-        }
+        check_boundary_state(name, boundary, &physics.equation)?;
     }
     let representation = if physics.equation.kind == "scalar_advection" {
         "scalar"
@@ -463,35 +597,10 @@ pub fn load_case(case: &Path) -> Result<EffectiveConfig, String> {
     for (index, region) in initial.regions.iter().enumerate() {
         one_of(
             &region.where_,
-            &["default", "interval", "circle", "sine"],
+            &["default", "interval", "circle", "cone", "sine", "vortex"],
             &format!("initial.regions[{index}].where"),
         )?;
-        if physics.equation.kind == "scalar_advection" {
-            if region.value.map_or(true, |value| !value.is_finite()) {
-                return Err(format!("initial.regions[{index}].value: must be finite"));
-            }
-            if region.density.is_some() || region.velocity.is_some() || region.pressure.is_some() {
-                return Err(format!(
-                    "initial.regions[{index}]: scalar state accepts value only"
-                ));
-            }
-        } else {
-            let velocity = region.velocity.as_deref();
-            if region.value.is_some()
-                || region
-                    .density
-                    .map_or(true, |value| !value.is_finite() || value <= 0.0)
-                || velocity.map_or(true, |values| {
-                    values.len() != physics.equation.dimensions
-                        || values.iter().any(|value| !value.is_finite())
-                })
-                || region
-                    .pressure
-                    .map_or(true, |value| !value.is_finite() || value <= 0.0)
-            {
-                return Err(format!("initial.regions[{index}]: Euler primitive state requires positive density and pressure plus one finite velocity per dimension"));
-            }
-        }
+        check_region_state(index, region, &physics.equation)?;
         match region.where_.as_str() {
             "interval" => {
                 let Some([lower]) = region.lower.as_deref() else {
@@ -514,10 +623,10 @@ pub fn load_case(case: &Path) -> Result<EffectiveConfig, String> {
                     ));
                 }
             }
-            "circle" => {
+            shape @ ("circle" | "cone" | "vortex") => {
                 let Some([x, y]) = region.center.as_deref() else {
                     return Err(format!(
-                        "initial.regions[{index}]: circle requires a 2D center and positive radius"
+                        "initial.regions[{index}]: {shape} requires a 2D center and positive radius"
                     ));
                 };
                 if physics.equation.dimensions != 2
@@ -526,14 +635,9 @@ pub fn load_case(case: &Path) -> Result<EffectiveConfig, String> {
                     || region.radius.map_or(true, |r| !r.is_finite() || r <= 0.0)
                 {
                     return Err(format!(
-                        "initial.regions[{index}]: circle requires a finite 2D center and positive radius"
+                        "initial.regions[{index}]: {shape} requires a finite 2D center and positive radius"
                     ));
                 }
-            }
-            "sine" if physics.equation.dimensions != 1 => {
-                return Err(format!(
-                    "initial.regions[{index}]: sine requires a 1D equation"
-                ));
             }
             _ => {}
         }

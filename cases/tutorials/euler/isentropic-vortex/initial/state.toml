@@ -1,0 +1,20 @@
+format_version = 1
+representation = "primitive"
+
+# The box is ten core radii wide, so the swirl at its sides is below 3e-5.
+[[regions]]
+name = "vortex"
+where = "vortex"
+center = [0.5, 0.5]
+radius = 0.1
+strength = 5.0
+density = 1.0
+velocity = [1.0, 1.0]
+pressure = 1.0
+
+[[regions]]
+name = "free_stream"
+where = "default"
+density = 1.0
+velocity = [1.0, 1.0]
+pressure = 1.0

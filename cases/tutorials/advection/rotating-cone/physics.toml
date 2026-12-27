@@ -1,6 +1,11 @@
 format_version = 1
 
+# One counterclockwise revolution about the box center per unit time.
 [equation]
 type = "scalar_advection"
 dimensions = 2
-velocity = [1.0, 0.0]
+velocity = [0.0, 0.0]
+
+[equation.rotation]
+center = [0.5, 0.5]
+angular_velocity = 6.283185307179586

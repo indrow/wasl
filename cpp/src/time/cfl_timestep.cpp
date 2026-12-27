@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include "wasl/dg/modal_layout.hpp"
 #include "wasl/equations/euler/primitive.hpp"
@@ -17,6 +18,21 @@ double minimum_length(const LineMesh &mesh) {
     result = std::min(result, element.x_right - element.x_left);
   return result;
 }
+
+// Speed is convex in position, so its maximum over the mesh is at a vertex.
+double maximum_speed(const TriangleMesh &mesh, const AdvectionVelocity2D &velocity) {
+  double result = 0.0;
+  for (const auto &element : mesh.elements) {
+    for (const auto &[x, y] : {std::pair{element.x0, element.y0}, std::pair{element.x1, element.y1},
+                               std::pair{element.x2, element.y2}}) {
+      const auto local = velocity(x, y);
+      result = std::max(result, std::hypot(local.velocity_x, local.velocity_y));
+    }
+  }
+  return result;
+}
+
+} // namespace
 
 // Smallest altitude 2 * area / longest edge, with area = 2 det(J).
 double minimum_altitude(const TriangleMesh &mesh) {
@@ -46,11 +62,9 @@ double euler_maximum_speed(const Euler &equation, const std::vector<double> &coe
   return result;
 }
 
-double euler_limit(double length, double speed, int polynomial_order, double cfl) {
-  return speed > 0.0 ? cfl * length / (speed * (2 * polynomial_order + 1)) : 0.0;
+double euler_cfl_limit(double length, double maximum_speed, int polynomial_order, double cfl) {
+  return maximum_speed > 0.0 ? cfl * length / (maximum_speed * (2 * polynomial_order + 1)) : 0.0;
 }
-
-} // namespace
 
 double advection_cfl_timestep(const LineMesh &mesh, const ScalarAdvection &eq, int polynomial_order,
                               double cfl) {
@@ -59,9 +73,9 @@ double advection_cfl_timestep(const LineMesh &mesh, const ScalarAdvection &eq, i
   return cfl * minimum_length(mesh) / (std::fabs(eq.wavespeed) * (2.0 * polynomial_order + 1.0));
 }
 
-double triangle_scalar_cfl_timestep(const TriangleMesh &mesh, double velocity_x, double velocity_y,
-                                    int polynomial_order, double cfl) {
-  const auto speed = std::hypot(velocity_x, velocity_y);
+double advection_cfl_timestep(const TriangleMesh &mesh, const AdvectionVelocity2D &velocity,
+                              int polynomial_order, double cfl) {
+  const auto speed = maximum_speed(mesh, velocity);
   if (mesh.elements.empty() || speed == 0.0)
     return 0.0;
   return cfl * minimum_altitude(mesh) / (speed * (2.0 * polynomial_order + 1.0));
@@ -72,7 +86,7 @@ double euler_cfl_timestep(const LineMesh &mesh, const Euler &equation,
                           int polynomial_order, double cfl) {
   const auto speed =
       euler_maximum_speed(equation, coefficients, mesh.num_elements(), mode_count, 1);
-  return euler_limit(minimum_length(mesh), speed, polynomial_order, cfl);
+  return euler_cfl_limit(minimum_length(mesh), speed, polynomial_order, cfl);
 }
 
 double euler_cfl_timestep(const TriangleMesh &mesh, const Euler &equation,
@@ -80,7 +94,7 @@ double euler_cfl_timestep(const TriangleMesh &mesh, const Euler &equation,
                           int polynomial_order, double cfl) {
   const auto speed =
       euler_maximum_speed(equation, coefficients, mesh.num_elements(), mode_count, 2);
-  return euler_limit(minimum_altitude(mesh), speed, polynomial_order, cfl);
+  return euler_cfl_limit(minimum_altitude(mesh), speed, polynomial_order, cfl);
 }
 
 } // namespace wasl

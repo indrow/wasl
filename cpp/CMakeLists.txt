@@ -14,7 +14,7 @@ set(WASL_MESH_SOURCES
   src/mesh/msh/msh_reader.cpp
   src/mesh/msh/msh_sections.cpp
   src/mesh/partition/partition.cpp
-  src/mesh/partition/rank_local_line_mesh.cpp
+  src/mesh/partition/rank_local_mesh.cpp
   src/mesh/prepared/mesh_from_prepared.cpp
   src/mesh/prepared/owned_mesh_slice.cpp
   src/mesh/prepared/prepare_mesh.cpp
@@ -40,6 +40,7 @@ set(WASL_IO_SOURCES
 set(WASL_BOUNDARIES_SOURCES
   src/boundaries/line_euler_exterior.cpp
   src/boundaries/periodic_triangle_trace.cpp
+  src/boundaries/triangle_euler_exterior.cpp
 )
 set(WASL_TIME_SOURCES
   src/time/cfl_timestep.cpp
@@ -53,18 +54,21 @@ set(WASL_COMMUNICATION_SOURCES
   src/communication/halo_schedule.cpp
   src/communication/in_process_halo_exchange.cpp
   src/communication/mpi_session.cpp
+  src/communication/rank_decomposition.cpp
 )
 set(WASL_CASE_SOURCES
+  src/case/boundary_resolution.cpp
   src/case/case_mesh.cpp
+  src/case/case_runner.cpp
   src/case/case_validation.cpp
   src/case/euler_case.cpp
   src/case/euler_diagnostics.cpp
+  src/case/euler_distributed.cpp
   src/case/euler_line.cpp
   src/case/euler_state_operations.cpp
   src/case/euler_triangle.cpp
   src/case/initial_regions.cpp
   src/case/initial_state.cpp
-  src/case/line_boundary_resolution.cpp
   src/case/mpi_run_directory.cpp
   src/case/scalar_advection_case.cpp
   src/case/scalar_advection_distributed.cpp
@@ -73,7 +77,6 @@ set(WASL_CASE_SOURCES
   src/case/scalar_coefficient_layout.cpp
   src/case/scalar_diagnostics.cpp
   src/case/scalar_state_operations.cpp
-  src/case/serial_case_runner.cpp
 )
 
 add_library(wasl_core STATIC
@@ -129,6 +132,7 @@ if(BUILD_TESTING)
   # M8 partition ownership, ghost layer, and the MPI-free halo oracle.
   wasl_add_test(wasl.mesh.partition tests/mesh/partition_test.cpp)
   wasl_add_test(wasl.mpi.halo tests/communication/halo_exchange_test.cpp)
+  wasl_add_test(wasl.mpi.decomposition tests/communication/rank_decomposition_test.cpp)
 
   # M2/M5 equations and DG residuals.
   wasl_add_test(wasl.scalar-advection tests/equations/scalar_advection_test.cpp)
@@ -148,9 +152,12 @@ if(BUILD_TESTING)
   wasl_add_test(wasl.time.ssp-rk3 tests/time/ssp_rk3_test.cpp)
   wasl_add_test(wasl.boundaries tests/boundaries/boundaries_test.cpp)
   wasl_add_test(wasl.boundaries.line-euler tests/boundaries/line_euler_exterior_test.cpp)
+  wasl_add_test(wasl.boundaries.triangle-euler tests/boundaries/triangle_euler_exterior_test.cpp)
   wasl_add_test(wasl.io.case tests/io/case_io_test.cpp)
   wasl_add_test(wasl.runtime.euler-case tests/runtime/euler_case_test.cpp)
   wasl_add_test(wasl.runtime.scalar-boundary-case tests/runtime/scalar_boundary_case_test.cpp)
+  wasl_add_test(wasl.runtime.rotating-advection-case
+                tests/runtime/rotating_advection_case_test.cpp)
   wasl_add_test(wasl.runtime.euler-boundary-case tests/runtime/euler_boundary_case_test.cpp)
   wasl_add_test(wasl.runtime.case-regression tests/runtime/case_regression_test.cpp
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime/case_regression_reference.txt)
@@ -163,5 +170,7 @@ if(BUILD_TESTING)
     add_test(NAME wasl.mpi.transport
              COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
                      ${MPIEXEC_PREFLAGS} $<TARGET_FILE:wasl-halo-mpi-test> ${MPIEXEC_POSTFLAGS})
+    # A deadlock between ranks must fail instead of stalling the suite.
+    set_tests_properties(wasl.mpi.transport PROPERTIES TIMEOUT 120)
   endif()
 endif()

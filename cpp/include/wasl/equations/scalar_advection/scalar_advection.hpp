@@ -21,6 +21,21 @@ struct ScalarAdvection2D {
   static constexpr int variable_count = 1;
 };
 
+// Divergence-free 2D velocity field: a uniform part plus solid-body rotation at
+// angular_velocity (radians per unit time, counterclockwise) about a center.
+struct AdvectionVelocity2D {
+  double uniform_x = 0.0;
+  double uniform_y = 0.0;
+  double angular_velocity = 0.0;
+  double center_x = 0.0;
+  double center_y = 0.0;
+
+  ScalarAdvection2D operator()(double x, double y) const noexcept {
+    return {uniform_x - angular_velocity * (y - center_y),
+            uniform_y + angular_velocity * (x - center_x)};
+  }
+};
+
 // Physical flux F(U) = a U in the positive x direction.
 inline double scalar_advection_flux(const ScalarAdvection &eq, double state) noexcept {
   return eq.wavespeed * state;

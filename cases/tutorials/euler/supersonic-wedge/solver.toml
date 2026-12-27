@@ -1,0 +1,25 @@
+format_version = 1
+
+# Two and a half flow-through times, so the attached shock is steady.
+[run]
+start_time = 0.0
+end_time = 1.0
+max_steps = 100000
+
+[parallel]
+type = "none"
+
+[output]
+directory = "results"
+
+[output.history]
+interval_steps = 10
+
+[output.visualization]
+format = "vtk_xml"
+interval_steps = 500
+
+[output.checkpoint]
+format = "hdf5"
+interval_steps = 100000
+keep_last = 1

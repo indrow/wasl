@@ -37,8 +37,7 @@ std::filesystem::path create_run_directory(const std::filesystem::path &root,
 std::filesystem::path prepare_mpi_run_directory(const std::filesystem::path &root,
                                                 const std::string &effective_config) {
   ensure_mpi_initialized();
-  if (world_size() != 2)
-    throw std::runtime_error("MPI run directory: exactly two ranks are required");
+  require_two_ranks("MPI run directory");
   // Rank 0 creates the directory; any failure is broadcast so every rank
   // throws together instead of deadlocking.
   std::string path;

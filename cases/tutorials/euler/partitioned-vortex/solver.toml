@@ -1,0 +1,25 @@
+format_version = 1
+
+# Long enough for the vortex to cross the partition boundary.
+[run]
+start_time = 0.0
+end_time = 0.05
+max_steps = 100000
+
+[parallel]
+type = "mpi"
+
+[output]
+directory = "results"
+
+[output.history]
+interval_steps = 1
+
+[output.visualization]
+format = "vtk_xml"
+interval_steps = 20
+
+[output.checkpoint]
+format = "hdf5"
+interval_steps = 20
+keep_last = 100

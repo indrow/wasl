@@ -3,8 +3,11 @@
 // The line case exchanges partition and periodic endpoint ghosts at all three
 // SSP-RK3 stages, advances five steps, and checks owned coefficients, global
 // mass, VTU pieces, PVTU, and checkpoint reassembly against the serial oracle.
-// The triangle check retains the smaller one-stage residual coverage.
+// The triangle check retains the smaller one-stage residual coverage. The Euler
+// case runs a limited 2D jump serially, on two ranks, and on two ranks through a
+// restart, and requires equal steps and coefficients.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +24,7 @@
 
 #include "wasl/basis/mode_count.hpp"
 #include "wasl/boundaries/periodic.hpp"
+#include "wasl/case/euler_case.hpp"
 #include "wasl/case/mpi_run_directory.hpp"
 #include "wasl/case/scalar_advection_case.hpp"
 #include "wasl/communication/halo_schedule.hpp"
@@ -31,6 +35,7 @@
 #include "wasl/io/checkpoint.hpp"
 #include "wasl/io/checkpoint_file.hpp"
 #include "wasl/io/checkpoint_reassembly.hpp"
+#include "wasl/io/output_names.hpp"
 #include "wasl/io/prepared_mesh_file.hpp"
 #include "wasl/mesh/line/line_geometry.hpp"
 #include "wasl/mesh/line/line_mesh.hpp"
@@ -41,6 +46,7 @@
 #include "wasl/time/cfl_timestep.hpp"
 #include "wasl/time/ssp_rk3.hpp"
 
+#include "../runtime/named_box_mesh.hpp"
 #include "rank_local_mesh.hpp"
 
 namespace {
@@ -200,8 +206,8 @@ bool check_triangle(int rank, int rank_count) {
   }
 
   const auto schedule = wasl::build_halo_schedule(prepared, partition, rank);
-  wasl::HostStagedHaloExchange exchange(MPI_COMM_WORLD, schedule, mode_count, 0, mode_count,
-                                        local.global_to_local);
+  wasl::HostStagedHaloExchange exchange(
+      MPI_COMM_WORLD, schedule, wasl::scalar_halo_layout(mode_count), local.global_to_local);
   exchange.start(coef.data());
   exchange.finish(coef.data());
 
@@ -218,6 +224,92 @@ bool check_triangle(int rank, int rank_count) {
     }
   }
   return true;
+}
+
+wasl::Checkpoint joined_checkpoint(const wasl::SimulationSummary &summary, int rank_count) {
+  std::vector<wasl::Checkpoint> parts;
+  for (int rank = 0; rank < rank_count; ++rank)
+    parts.push_back(wasl::read_checkpoint(wasl::rank_checkpoint_path(summary.checkpoint, rank)));
+  return wasl::reassemble_checkpoints(parts);
+}
+
+double largest_difference(const wasl::Checkpoint &left, const wasl::Checkpoint &right) {
+  if (left.step != right.step || left.time != right.time ||
+      left.coefficients.size() != right.coefficients.size())
+    return HUGE_VAL;
+  double difference = 0.0;
+  for (std::size_t index = 0; index < left.coefficients.size(); ++index)
+    difference =
+        std::max(difference, std::fabs(left.coefficients[index] - right.coefficients[index]));
+  return difference;
+}
+
+// Only rank 1 fails to read its piece of the restart set, yet both ranks throw
+// and neither waits for the other.
+bool one_sided_failure_reaches_both_ranks(wasl::EulerCase config, int rank,
+                                          const std::filesystem::path &directory) {
+  if (rank == 1)
+    std::filesystem::remove(wasl::rank_checkpoint_path(config.files.restart_checkpoint, rank));
+  MPI_Barrier(MPI_COMM_WORLD);
+  config.files.output_directory = directory / "failed";
+  try {
+    wasl::run_euler_case(config);
+  } catch (const std::exception &) {
+    return true;
+  }
+  return false;
+}
+
+bool check_euler_case(int rank, int rank_count) {
+  const auto directory = std::filesystem::temp_directory_path() / "wasl-mpi-euler-case-test";
+  const auto prepared_path = directory / "prepared.h5";
+  if (rank == 0) {
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    wasl::write_prepared_mesh(prepared_path, wasl::prepare_mesh(wasl_test::named_box(6)));
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  wasl::EulerCase config;
+  config.files = {prepared_path, directory / "serial", {}};
+  config.run = {0.0, 0.05, 1000, 1, 1000, 10, 100};
+  config.limiting = true;
+  config.sensor_threshold = 1e-4;
+  config.dimensions = 2;
+  config.polynomial_order = 2;
+  config.cfl = 0.2;
+  config.initial_regions = {
+      {wasl::EulerRegion::Shape::default_region, 0, 0, 0, 0, 0, {1.0, 0.3, 0.2, 1.0}},
+      {wasl::EulerRegion::Shape::circle, 0, 0, 0.1, 0.5, 0.35, {0.4, 0.0, 0.0, 0.3}}};
+  std::filesystem::path serial_checkpoint;
+  if (rank == 0)
+    serial_checkpoint = wasl::run_euler_case(config).checkpoint;
+
+  config.mpi = true;
+  config.files.output_directory = directory / "fresh";
+  const auto fresh = wasl::run_euler_case(config);
+  config.files.output_directory = directory / "restarted";
+  config.files.restart_checkpoint = directory / "fresh/checkpoint-000010-rank-000000.h5";
+  const auto restarted = wasl::run_euler_case(config);
+  bool ok = fresh.step > 10;
+  if (rank == 0) {
+    const auto joined = joined_checkpoint(fresh, rank_count);
+    const double parity = largest_difference(joined, wasl::read_checkpoint(serial_checkpoint));
+    const double restart = largest_difference(joined, joined_checkpoint(restarted, rank_count));
+    std::cout << "2D Euler case: " << fresh.step << " steps, serial difference " << parity
+              << ", restart difference " << restart << '\n';
+    // Owned elements see the serial operands in the serial order, and HDF5
+    // stores doubles exactly, so both match without a round-off allowance.
+    ok = ok && parity <= kTol && restart == 0.0 &&
+         std::filesystem::is_regular_file(directory / "fresh/solution-000000.pvtu");
+  }
+  MPI_Bcast(&ok, 1, MPI_C_BOOL, 0, MPI_COMM_WORLD);
+
+  ok = one_sided_failure_reaches_both_ranks(config, rank, directory) && ok;
+  MPI_Barrier(MPI_COMM_WORLD);
+  if (rank == 0)
+    std::filesystem::remove_all(directory);
+  return ok;
 }
 
 } // namespace
@@ -246,6 +338,10 @@ int main(int argc, char **argv) {
         context = "triangle two-rank MPI residual does not match serial oracle";
         failures = 1;
       }
+    }
+    if (!failures && !check_euler_case(rank, rank_count)) {
+      context = "two-rank 2D Euler case does not match serial or restarted output";
+      failures = 1;
     }
   } catch (const std::exception &error) {
     context = error.what();

@@ -24,3 +24,18 @@ jobs:
           find cpp crates -type f \( -name '*.hpp' -o -name '*.cpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
           cargo fmt --all --check
           git diff --check
+
+  mpi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y libhdf5-dev libopenmpi-dev ninja-build openmpi-bin pkg-config
+      - name: Configure
+        run: cmake --preset cpu-mpi
+      - name: Build
+        run: cmake --build --preset cpu-mpi
+      - name: Test C++ transport and cases
+        run: ctest --preset cpu-mpi -R wasl.mpi
+      - name: Verify the partitioned tutorial and its restart
+        run: cargo test -p wasl-cli --features mpi --test partitioned

@@ -3,7 +3,7 @@ representation = "scalar"
 
 [[regions]]
 name = "cone"
-where = "circle"
+where = "cone"
 center = [0.25, 0.5]
 radius = 0.15
 value = 1.0

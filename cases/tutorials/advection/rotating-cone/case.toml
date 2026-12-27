@@ -1,5 +1,5 @@
 format_version = 1
-name = "Rotating cone bootstrap"
+name = "Rotating cone"
 
 [mesh]
 file = "mesh/prepared.h5"

@@ -18,4 +18,4 @@ enabled = false
 
 [time]
 integrator = "ssp_rk3"
-cfl = 0.2
+cfl = 0.4
