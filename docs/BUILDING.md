@@ -9,6 +9,7 @@
 | C++ compiler | C++20 | Numerical core |
 | Rust and Cargo | 2021 edition | CLI and bridge |
 | HDF5 (C++) | distribution package | Prepared meshes and checkpoints |
+| Python | 3.11+ | Tutorial verifiers, standard library only |
 | Open MPI | optional | `cpu-mpi` preset and Cargo `mpi` feature |
 | Gmsh | optional | Generating tutorial meshes |
 | clang-format, rustfmt | development | Formatting checks |
@@ -22,6 +23,17 @@ cmake --preset cpu-debug
 cmake --build --preset cpu-debug
 ctest --preset cpu-debug
 cargo test --workspace
+```
+
+`cargo test` also runs every serial tutorial verification. Cargo compiles the C++
+solver with optimization in dev builds, so these finish in about a minute.
+The MPI checks need Open MPI:
+
+```bash
+cmake --preset cpu-mpi
+cmake --build --preset cpu-mpi
+ctest --preset cpu-mpi -R wasl.mpi
+cargo test -p wasl-cli --features mpi --test partitioned
 ```
 
 ## Docker build
@@ -49,4 +61,4 @@ CI checks formatting without rewriting files.
 | Preset | Backend | Purpose |
 | --- | --- | --- |
 | `cpu-debug` | Standard C++ | CPU development and CI |
-| `cpu-mpi` | Standard C++ and Open MPI | Two-rank halo transport tests |
+| `cpu-mpi` | Standard C++ and Open MPI | Two-rank transport and case tests |

@@ -45,18 +45,19 @@ rust::String summary_message(const wasl::SimulationSummary &summary) {
   return message.str();
 }
 
-// Kind codes follow wasl::BoundaryKind: 0 periodic, 1 inflow, 2 outflow.
+// Kind codes follow wasl::BoundaryKind: 0 periodic, 1 inflow, 2 outflow,
+// 3 slip wall. Prescribed states are filled in by each equation.
 std::vector<wasl::NamedBoundary> named_boundaries(rust::Slice<const rust::String> names,
-                                                  rust::Slice<const std::uint8_t> kinds,
-                                                  rust::Slice<const double> values) {
-  if (kinds.size() != names.size() || values.size() != names.size())
+                                                  rust::Slice<const std::uint8_t> kinds) {
+  if (kinds.size() != names.size())
     throw std::runtime_error("boundaries: invalid boundary data");
   std::vector<wasl::NamedBoundary> boundaries;
   for (std::size_t index = 0; index < names.size(); ++index) {
-    if (kinds[index] > static_cast<std::uint8_t>(wasl::BoundaryKind::outflow))
+    if (kinds[index] > static_cast<std::uint8_t>(wasl::BoundaryKind::slip_wall))
       throw std::runtime_error("boundaries: invalid boundary kind");
-    boundaries.push_back({std::string(names[index]),
-                          {static_cast<wasl::BoundaryKind>(kinds[index]), values[index]}});
+    wasl::NamedBoundary boundary{std::string(names[index]), {}};
+    boundary.condition.kind = static_cast<wasl::BoundaryKind>(kinds[index]);
+    boundaries.push_back(boundary);
   }
   return boundaries;
 }
@@ -131,7 +132,8 @@ rust::String prepare_mpi_run_directory(rust::Str root_path, rust::Str effective_
 
 rust::String run_scalar_advection_case(
     rust::Str mesh_path, rust::Str output_path, rust::Str restart_path, bool mpi, int dimensions,
-    int polynomial_order, double velocity_x, double velocity_y, double cfl, double start_time,
+    int polynomial_order, double velocity_x, double velocity_y, double angular_velocity,
+    double rotation_center_x, double rotation_center_y, double cfl, double start_time,
     double end_time, std::uint64_t max_steps, std::uint64_t history_interval,
     std::uint64_t visualization_interval, std::uint64_t checkpoint_interval,
     std::uint64_t keep_checkpoints, double initial_default, bool initial_sine,
@@ -141,8 +143,13 @@ rust::String run_scalar_advection_case(
   if (intervals.size() % 3 != 0) {
     throw std::runtime_error("initial.regions: invalid interval data");
   }
-  if (circles.size() % 4 != 0) {
+  // Each circle is (center_x, center_y, radius, value, cone flag).
+  constexpr std::size_t circle_width = 5;
+  if (circles.size() % circle_width != 0) {
     throw std::runtime_error("initial.regions: invalid circle data");
+  }
+  if (boundary_values.size() != boundary_names.size()) {
+    throw std::runtime_error("boundaries: invalid boundary values");
   }
   wasl::ScalarAdvectionCase config;
   config.files = case_files(mesh_path, output_path, restart_path);
@@ -153,6 +160,9 @@ rust::String run_scalar_advection_case(
   config.polynomial_order = polynomial_order;
   config.wavespeed = velocity_x;
   config.velocity_y = velocity_y;
+  config.angular_velocity = angular_velocity;
+  config.rotation_center_x = rotation_center_x;
+  config.rotation_center_y = rotation_center_y;
   config.cfl = cfl;
   config.initial_default = initial_default;
   config.initial_sine = initial_sine;
@@ -161,17 +171,21 @@ rust::String run_scalar_advection_case(
     config.initial_intervals.push_back(
         {intervals[index], intervals[index + 1], intervals[index + 2]});
   }
-  for (std::size_t index = 0; index < circles.size(); index += 4) {
+  for (std::size_t index = 0; index < circles.size(); index += circle_width) {
     config.initial_circles.push_back(
-        {circles[index], circles[index + 1], circles[index + 2], circles[index + 3]});
+        {circles[index], circles[index + 1], circles[index + 2], circles[index + 3],
+         circles[index + 4] != 0.0 ? wasl::ScalarCircle::Profile::cone
+                                   : wasl::ScalarCircle::Profile::flat});
   }
-  config.boundaries = named_boundaries(boundary_names, boundary_kinds, boundary_values);
+  config.boundaries = named_boundaries(boundary_names, boundary_kinds);
+  for (std::size_t index = 0; index < boundary_values.size(); ++index)
+    config.boundaries[index].condition.value = boundary_values[index];
   const auto summary = wasl::run_scalar_advection_case(config);
   return is_reporting_rank(mpi) ? summary_message(summary) : rust::String();
 }
 
 rust::String run_euler_case(rust::Str mesh_path, rust::Str output_path, rust::Str restart_path,
-                            bool limiting, double sensor_threshold, double density_floor,
+                            bool mpi, bool limiting, double sensor_threshold, double density_floor,
                             double pressure_floor, int dimensions, int polynomial_order,
                             double heat_capacity_ratio, double cfl, double start_time,
                             double end_time, std::uint64_t max_steps,
@@ -180,15 +194,21 @@ rust::String run_euler_case(rust::Str mesh_path, rust::Str output_path, rust::St
                             rust::Slice<const double> regions,
                             rust::Slice<const rust::String> boundary_names,
                             rust::Slice<const std::uint8_t> boundary_kinds,
-                            rust::Slice<const double> boundary_values) {
-  // Each region is (shape, lower, upper, center_x, center_y, radius, rho, u, v, p).
-  constexpr std::size_t region_width = 10;
+                            rust::Slice<const double> boundary_states) {
+  // Each region is (shape, lower, upper, center_x, center_y, radius, rho, u, v,
+  // p, amplitude).
+  constexpr std::size_t region_width = 11;
   if (regions.size() % region_width != 0)
     throw std::runtime_error("initial.regions: invalid Euler region data");
+  // Each boundary state is (rho, u, v, p).
+  constexpr std::size_t state_width = 4;
+  if (boundary_states.size() != state_width * boundary_names.size())
+    throw std::runtime_error("boundaries: invalid boundary states");
   wasl::EulerCase config;
   config.files = case_files(mesh_path, output_path, restart_path);
   config.run = run_control(start_time, end_time, max_steps, history_interval,
                            visualization_interval, checkpoint_interval, keep_checkpoints);
+  config.mpi = mpi;
   config.limiting = limiting;
   config.sensor_threshold = sensor_threshold;
   config.density_floor = density_floor;
@@ -200,7 +220,7 @@ rust::String run_euler_case(rust::Str mesh_path, rust::Str output_path, rust::St
   for (std::size_t index = 0; index < regions.size(); index += region_width) {
     wasl::EulerRegion region;
     const auto shape = static_cast<int>(regions[index]);
-    if (shape < 0 || shape > 2)
+    if (shape < 0 || shape > static_cast<int>(wasl::EulerRegion::Shape::vortex))
       throw std::runtime_error("initial.regions: invalid Euler region shape");
     region.shape = static_cast<wasl::EulerRegion::Shape>(shape);
     region.lower = regions[index + 1];
@@ -209,8 +229,16 @@ rust::String run_euler_case(rust::Str mesh_path, rust::Str output_path, rust::St
     region.center_y = regions[index + 4];
     region.radius = regions[index + 5];
     region.value = {regions[index + 6], regions[index + 7], regions[index + 8], regions[index + 9]};
+    region.amplitude = regions[index + 10];
     config.initial_regions.push_back(region);
   }
-  config.boundaries = named_boundaries(boundary_names, boundary_kinds, boundary_values);
-  return summary_message(wasl::run_euler_case(config));
+  config.boundaries = named_boundaries(boundary_names, boundary_kinds);
+  for (std::size_t index = 0; index < config.boundaries.size(); ++index) {
+    const auto state = index * state_width;
+    config.boundaries[index].condition.state = {boundary_states[state], boundary_states[state + 1],
+                                                boundary_states[state + 2],
+                                                boundary_states[state + 3]};
+  }
+  const auto summary = wasl::run_euler_case(config);
+  return is_reporting_rank(mpi) ? summary_message(summary) : rust::String();
 }

@@ -33,10 +33,11 @@ The verifier runs uniform 50, 100, and 200 element meshes and compares the
 density cell averages with the exact Riemann solution:
 
 ```text
-elements,density_L1_error,ratio
-50,1.083e-02,
-100,5.673e-03,1.910
-200,2.992e-03,1.896
+elements,density_L1_error,ratio,minimum_density,minimum_pressure
+50,1.083478e-02,,1.249959e-01,9.999542e-02
+100,5.673241e-03,1.910,1.250000e-01,1.000000e-01
+200,2.991527e-03,1.896,1.250000e-01,1.000000e-01
+free_stream,1.332e-15
 ```
 
 Shocks and contacts limit L1 convergence to first order, so the error should

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "wasl/boundaries/line_boundary_conditions.hpp"
+#include "wasl/boundaries/boundary_condition.hpp"
 
 namespace wasl {
 

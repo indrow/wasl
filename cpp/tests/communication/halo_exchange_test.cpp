@@ -196,10 +196,11 @@ bool check_line_residual_matches_serial() {
       wasl::build_halo_schedule(prepared, partition, 0),
       wasl::build_halo_schedule(prepared, partition, 1),
   };
-  std::vector<const double *> src = {coef0.data(), coef1.data()};
+  std::vector<double *> src = {coef0.data(), coef1.data()};
   std::vector<std::map<std::int32_t, std::int32_t>> maps = {rank0.global_to_local,
                                                             rank1.global_to_local};
-  wasl::exchange_halos_in_process(schedules, 2, mode_count, 0, mode_count, src, maps);
+  const auto layout = wasl::scalar_halo_layout(mode_count);
+  wasl::exchange_halos_in_process(schedules, {layout, layout}, src, maps);
 
   // Per-rank residuals. True boundaries get exterior 0; partition-boundary
   // faces are interior in the local mesh and read the ghost trace directly.
@@ -359,10 +360,11 @@ bool check_triangle_residual_matches_serial() {
       wasl::build_halo_schedule(prepared, partition, 0),
       wasl::build_halo_schedule(prepared, partition, 1),
   };
-  std::vector<const double *> src = {coef0.data(), coef1.data()};
+  std::vector<double *> src = {coef0.data(), coef1.data()};
   std::vector<std::map<std::int32_t, std::int32_t>> maps = {rank0.global_to_local,
                                                             rank1.global_to_local};
-  wasl::exchange_halos_in_process(schedules, 2, mode_count, 0, mode_count, src, maps);
+  const auto layout = wasl::scalar_halo_layout(mode_count);
+  wasl::exchange_halos_in_process(schedules, {layout, layout}, src, maps);
 
   const auto ext0 = boundary_zero(rank0.mesh, p);
   const auto ext1 = boundary_zero(rank1.mesh, p);
@@ -428,10 +430,11 @@ bool check_ghost_coefficients_imported() {
       wasl::build_halo_schedule(prepared, partition, 0),
       wasl::build_halo_schedule(prepared, partition, 1),
   };
-  std::vector<const double *> src = {coef0.data(), coef1.data()};
+  std::vector<double *> src = {coef0.data(), coef1.data()};
   std::vector<std::map<std::int32_t, std::int32_t>> maps = {rank0.global_to_local,
                                                             rank1.global_to_local};
-  wasl::exchange_halos_in_process(schedules, 2, mode_count, 0, mode_count, src, maps);
+  const auto layout = wasl::scalar_halo_layout(mode_count);
+  wasl::exchange_halos_in_process(schedules, {layout, layout}, src, maps);
 
   // Rank 0 imports ghost 3; rank 1 imports ghost 2. Each must equal the owner.
   for (const auto global : wasl::rank_ghost_elements(prepared, partition, 0)) {

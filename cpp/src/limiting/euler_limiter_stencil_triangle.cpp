@@ -6,7 +6,6 @@
 #include "wasl/basis/dubiner_triangle.hpp"
 #include "wasl/basis/mode_count.hpp"
 #include "wasl/limiting/weno/candidate_transform.hpp"
-#include "wasl/mesh/triangle/bounding_box.hpp"
 #include "wasl/quadrature/triangle_edge_rules.hpp"
 #include "wasl/quadrature/triangle_volume_rule.hpp"
 
@@ -16,7 +15,7 @@ namespace {
 // Each element takes its characteristic normal from the first face that gives
 // it a neighbor, oriented outward from that element.
 void connect_neighbors(EulerLimiterStencil &stencil, const TriangleMesh &mesh,
-                       const std::vector<std::int32_t> &periodic_donors, int edge_point_count) {
+                       const PeriodicTriangleTrace &trace) {
   std::vector<unsigned char> has_normal(stencil.element_count, 0);
   const auto set_normal = [&](std::size_t element, double nx, double ny) {
     if (has_normal[element])
@@ -30,8 +29,8 @@ void connect_neighbors(EulerLimiterStencil &stencil, const TriangleMesh &mesh,
     const auto &face = mesh.faces[face_index];
     const auto left = static_cast<std::size_t>(face.left_element);
     auto right = face.right_element;
-    if (face.is_boundary() && !periodic_donors.empty())
-      right = periodic_donors[face_index * static_cast<std::size_t>(edge_point_count)];
+    if (face.is_boundary() && !trace.elements.empty())
+      right = trace.elements[face_index * static_cast<std::size_t>(trace.point_count)];
     if (right == invalid_element)
       continue;
     append_unique_neighbor(stencil, left, right);
@@ -48,9 +47,9 @@ double centroid_gap(double t0, double t1, double t2, double s0, double s1, doubl
 }
 
 // Column s of each transform is the projection of the neighbor's mode s.
-void build_transforms(EulerLimiterStencil &stencil, const TriangleMesh &mesh) {
+void build_transforms(EulerLimiterStencil &stencil, const TriangleMesh &mesh,
+                      const PeriodicTriangleTrace &trace) {
   allocate_transforms(stencil);
-  const BoundingBox box = bounding_box(mesh);
   std::vector<double> source(stencil.mode_count, 0.0), projected(stencil.mode_count);
   for (std::size_t element = 0; element < stencil.element_count; ++element) {
     const auto target = element_map(mesh, element);
@@ -61,10 +60,10 @@ void build_transforms(EulerLimiterStencil &stencil, const TriangleMesh &mesh) {
       auto source_map = element_map(mesh, static_cast<std::size_t>(neighbor));
       source_map.shift(periodic_offset(centroid_gap(target.x0, target.x1, target.x2, source_map.x0,
                                                     source_map.x1, source_map.x2),
-                                       box.width()),
+                                       trace.period_x),
                        periodic_offset(centroid_gap(target.y0, target.y1, target.y2, source_map.y0,
                                                     source_map.y1, source_map.y2),
-                                       box.height()));
+                                       trace.period_y));
       auto *matrix = stencil.transform(element, candidate);
       for (std::size_t source_mode = 0; source_mode < stencil.mode_count; ++source_mode) {
         source[source_mode] = 1.0;
@@ -95,8 +94,7 @@ void build_check_basis(EulerLimiterStencil &stencil) {
 } // namespace
 
 EulerLimiterStencil make_euler_limiter_stencil(const TriangleMesh &mesh, int polynomial_order,
-                                               const std::vector<std::int32_t> &periodic_donors,
-                                               int edge_point_count) {
+                                               const PeriodicTriangleTrace &trace) {
   EulerLimiterStencil stencil;
   stencil.element_count = mesh.num_elements();
   stencil.mode_count = triangle_mode_count(polynomial_order);
@@ -105,8 +103,8 @@ EulerLimiterStencil make_euler_limiter_stencil(const TriangleMesh &mesh, int pol
   stencil.highest_degree_begin =
       polynomial_order > 0 ? triangle_mode_count(polynomial_order - 1) : stencil.mode_count;
   allocate_neighbors(stencil);
-  connect_neighbors(stencil, mesh, periodic_donors, edge_point_count);
-  build_transforms(stencil, mesh);
+  connect_neighbors(stencil, mesh, trace);
+  build_transforms(stencil, mesh, trace);
   build_check_basis(stencil);
   return stencil;
 }

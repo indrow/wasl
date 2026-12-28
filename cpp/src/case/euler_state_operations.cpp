@@ -7,21 +7,19 @@
 
 namespace wasl {
 
-template <typename Mesh> void add_euler_state_operations(SerialCaseModel &model, const Mesh &mesh) {
+template <typename Mesh> void add_euler_state_operations(CaseModel &model, const Mesh &mesh) {
   const auto element_count = mesh.num_elements();
   const auto mode_count = model.mode_count;
-  model.from_checkpoint = [](const SerialCaseModel::State &stored) { return stored; };
-  model.to_checkpoint = [](const SerialCaseModel::State &state) { return state; };
-  model.mass = [&mesh](const SerialCaseModel::State &state) {
-    return euler_density_mass(mesh, state);
-  };
-  model.cell_averages = [=](const SerialCaseModel::State &state) {
+  model.from_checkpoint = [](const CaseModel::State &stored) { return stored; };
+  model.to_checkpoint = [](const CaseModel::State &state) { return state; };
+  model.mass = [&mesh](const CaseModel::State &state) { return euler_density_mass(mesh, state); };
+  model.cell_averages = [=](const CaseModel::State &state) {
     return euler_averages(state, element_count, mode_count);
   };
 }
 
-template void add_euler_state_operations(SerialCaseModel &, const LineMesh &);
-template void add_euler_state_operations(SerialCaseModel &, const TriangleMesh &);
+template void add_euler_state_operations(CaseModel &, const LineMesh &);
+template void add_euler_state_operations(CaseModel &, const TriangleMesh &);
 
 StateFunction euler_stage_limiter(const EulerCase &config, const Euler &equation,
                                   const EulerLimiterStencil &stencil) {

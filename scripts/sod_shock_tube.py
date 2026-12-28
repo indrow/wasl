@@ -13,10 +13,11 @@ Checks on uniform unit-interval meshes:
 import argparse
 import math
 import tempfile
-import tomllib
 from pathlib import Path
 
-from wasl_case_tools import copy_case, final_solution, line_cell_states, prepare_and_run
+from wasl_case_tools import (
+    copy_case, euler_primitive, final_solution, line_cell_states, load, prepare_and_run,
+)
 
 # Round-off for O(1) states over a few hundred steps.
 ROUND_OFF = 1e-12
@@ -24,11 +25,6 @@ ROUND_OFF = 1e-12
 # Sub-cell samples for exact cell averages. A discontinuity inside a cell adds
 # at most jump * h / SAMPLES to the averaged error, far below the scheme error.
 SAMPLES = 400
-
-
-def load(case, name):
-    with (case / name).open("rb") as stream:
-        return tomllib.load(stream)
 
 
 class ExactRiemann:
@@ -136,9 +132,10 @@ def density_l1_error(vtu, exact, interface, time):
 
 def minimum_density_and_pressure(vtu, gamma):
     densities, pressures = [], []
-    for _, _, (density, momentum_x, momentum_y, energy) in line_cell_states(vtu):
+    for _, _, state in line_cell_states(vtu):
+        density, _, _, pressure = euler_primitive(state, gamma)
         densities.append(density)
-        pressures.append((gamma - 1.0) * (energy - 0.5 * (momentum_x**2 + momentum_y**2) / density))
+        pressures.append(pressure)
     return min(densities), min(pressures)
 
 

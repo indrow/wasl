@@ -12,10 +12,9 @@ Three checks on a uniform unit-interval mesh:
 
 import argparse
 import tempfile
-import tomllib
 from pathlib import Path
 
-from wasl_case_tools import copy_case, final_solution, history, line_cells, prepare_and_run
+from wasl_case_tools import copy_case, final_solution, history, line_cells, load, prepare_and_run
 
 # Round-off for O(1) states over a few thousand steps.
 ROUND_OFF = 1e-12
@@ -24,11 +23,6 @@ ROUND_OFF = 1e-12
 # about tenfold per half element. Mass balance is exact while the front stays
 # at least this fraction of the domain away from the outflow end.
 BALANCE_CLEARANCE = 0.8
-
-
-def load(case, name):
-    with (case / name).open("rb") as stream:
-        return tomllib.load(stream)
 
 
 def case_parameters(case):

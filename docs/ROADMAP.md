@@ -13,22 +13,8 @@
   output, Rust CLI, and the coarse `cxx` bridge.
 - M8: partition metadata, one ghost layer, host-staged MPI halo exchange, PVTU,
   and rank-local checkpoints.
-
-## M9: Reproducible 1D and 2D tutorials
-
-- [x] Case-level execution for 1D and 2D scalar and Euler solvers, including
-  limiting where the case requires it.
-- [ ] Add executable 1D tutorials for periodic and inflow advection, smooth
-  Euler, the Sod shock tube, restart, and post-processing.
-- [ ] Add executable 2D tutorials for rotating and diagonal advection, the
-  isentropic vortex, a supersonic wedge, and a partitioned vortex.
-- [ ] Give each tutorial a concise README, reproducible mesh and configuration,
-  and one verification command using shared scripts where possible.
-- [ ] Record expected convergence or conservation and MPI restart behavior in
-  automated checks.
-
-Exit: a new user can run and verify at least one 1D and one 2D tutorial without
-reading the implementation.
+- M9: twelve verified 1D and 2D tutorials, Euler inflow and walls, solid-body
+  rotation, and two-rank 2D Euler with exact restart.
 
 ## M10: Straight-sided 3D tetrahedral scalar RKDG
 

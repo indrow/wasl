@@ -28,6 +28,9 @@ mod ffi {
             polynomial_order: i32,
             velocity_x: f64,
             velocity_y: f64,
+            angular_velocity: f64,
+            rotation_center_x: f64,
+            rotation_center_y: f64,
             cfl: f64,
             start_time: f64,
             end_time: f64,
@@ -49,6 +52,7 @@ mod ffi {
             mesh_path: &str,
             output_path: &str,
             restart_path: &str,
+            mpi: bool,
             limiting: bool,
             sensor_threshold: f64,
             density_floor: f64,
@@ -67,14 +71,15 @@ mod ffi {
             regions: &[f64],
             boundary_names: &[String],
             boundary_kinds: &[u8],
-            boundary_values: &[f64],
+            boundary_states: &[f64],
         ) -> Result<String>;
     }
 }
 
 pub use config::{
     effective_toml, load_case, Boundary, CheckpointOutput, Dg, EffectiveConfig, Equation, Flux,
-    Interval, Limiting, Mesh, Output, Parallel, Quadrature, Region, Run, Time, Visualization,
+    Interval, Limiting, Mesh, Output, Parallel, Quadrature, Region, Rotation, Run, Time,
+    Visualization,
 };
 pub use ops::{
     check_prepared_mesh, check_run_support, create_run_directory, export_checkpoint,
@@ -169,9 +174,13 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cases/tutorials/advection/line-inflow")
     }
 
-    // A copy of the inflow tutorial with one file replaced.
     fn inflow_variant(name: &str, file: &str, contents: &str) -> PathBuf {
-        let directory = std::env::temp_dir().join(format!("wasl-inflow-config-{name}"));
+        case_variant(&inflow_tutorial(), name, file, contents)
+    }
+
+    // A copy of a case with one file replaced.
+    fn case_variant(case: &Path, name: &str, file: &str, contents: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!("wasl-config-{name}"));
         let _ = fs::remove_dir_all(&directory);
         for sub in ["", "mesh", "initial"] {
             fs::create_dir_all(directory.join(sub)).unwrap();
@@ -184,7 +193,7 @@ mod tests {
             "mesh/boundaries.toml",
             "initial/state.toml",
         ] {
-            fs::copy(inflow_tutorial().join(relative), directory.join(relative)).unwrap();
+            fs::copy(case.join(relative), directory.join(relative)).unwrap();
         }
         fs::write(directory.join(file), contents).unwrap();
         directory
@@ -235,16 +244,86 @@ mod tests {
         fs::remove_dir_all(mpi).unwrap();
     }
 
+    fn sod_tutorial() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cases/tutorials/euler/sod-shock-tube")
+    }
+
+    // Load a one-file variant of a case and return its error, if any.
+    fn variant_error(case: &Path, name: &str, file: &str, contents: &str) -> Option<String> {
+        let directory = case_variant(case, name, file, contents);
+        let result = load_case(&directory).and_then(|config| check_run_support(&config));
+        fs::remove_dir_all(directory).unwrap();
+        result.err()
+    }
+
     #[test]
-    fn sod_tutorial_is_supported_and_euler_inflow_is_not() {
-        let sod = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../cases/tutorials/euler/sod-shock-tube");
-        let mut config = load_case(&sod).unwrap();
-        assert!(check_run_support(&config).is_ok());
-        config.boundaries.get_mut("left").unwrap().kind = "inflow".into();
-        assert!(check_run_support(&config)
-            .unwrap_err()
-            .contains("boundaries.left.type"));
+    fn euler_inflow_requires_a_complete_primitive_state() {
+        assert!(check_run_support(&load_case(&sod_tutorial()).unwrap()).is_ok());
+        let boundaries = |left: &str| {
+            format!("format_version = 1\n[boundaries.left]\n{left}\n[boundaries.right]\ntype = \"slip_wall\"\n")
+        };
+        let error = |name: &str, left: &str| {
+            variant_error(
+                &sod_tutorial(),
+                name,
+                "mesh/boundaries.toml",
+                &boundaries(left),
+            )
+        };
+        let state = "density = 1.0\nvelocity = [0.5]\npressure = 1.0";
+        let complete = format!("type = \"inflow\"\n{state}");
+        assert_eq!(error("euler-inflow", &complete), None);
+        for (name, left) in [
+            ("euler-inflow-stateless", "type = \"inflow\"".to_string()),
+            ("euler-inflow-2d", complete.replace("[0.5]", "[0.5, 0.0]")),
+            (
+                "euler-outflow-state",
+                format!("type = \"outflow\"\n{state}"),
+            ),
+        ] {
+            assert!(error(name, &left).unwrap().contains("boundaries.left"));
+        }
+    }
+
+    #[test]
+    fn euler_sine_requires_a_1d_equation_and_a_positive_density() {
+        let state = |value: &str| {
+            format!("format_version = 1\nrepresentation = \"primitive\"\n[[regions]]\nname = \"wave\"\nwhere = \"sine\"\ndensity = 1.0\nvelocity = [1.0]\npressure = 1.0\n{value}\n[[regions]]\nname = \"background\"\nwhere = \"default\"\ndensity = 1.0\nvelocity = [1.0]\npressure = 1.0\n")
+        };
+        let file = "initial/state.toml";
+        let error =
+            |name: &str, value: &str| variant_error(&sod_tutorial(), name, file, &state(value));
+        assert_eq!(error("sine", "value = 0.2"), None);
+        assert!(error("sine-missing", "").unwrap().contains("value"));
+        assert!(error("sine-vacuum", "value = 1.0")
+            .unwrap()
+            .contains("value"));
+
+        let planar = case_variant(
+            &sod_tutorial(),
+            "sine-2d",
+            file,
+            &state("value = 0.2").replace("[1.0]", "[1.0, 0.0]"),
+        );
+        for (name, from, to) in [
+            ("physics.toml", "dimensions = 1", "dimensions = 2"),
+            ("numerics.toml", "modal_legendre", "modal_dubiner"),
+        ] {
+            let text = fs::read_to_string(planar.join(name)).unwrap();
+            fs::write(planar.join(name), text.replace(from, to)).unwrap();
+        }
+        assert!(load_case(&planar).unwrap_err().contains("1D"));
+        fs::remove_dir_all(planar).unwrap();
+    }
+
+    #[test]
+    fn rotation_requires_2d_scalar_advection() {
+        let physics = "format_version = 1\n[equation]\ntype = \"scalar_advection\"\ndimensions = 1\nvelocity = [0.0]\n[equation.rotation]\ncenter = [0.5, 0.5]\nangular_velocity = 1.0\n";
+        assert!(
+            variant_error(&tutorial(), "rotation-1d", "physics.toml", physics)
+                .unwrap()
+                .contains("equation.rotation")
+        );
     }
 
     #[test]

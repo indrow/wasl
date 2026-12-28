@@ -1,0 +1,13 @@
+format_version = 1
+
+[boundaries.inlet]
+type = "inflow"
+density = 1.4
+velocity = [2.5, 0.0]
+pressure = 1.0
+
+[boundaries.outlet]
+type = "outflow"
+
+[boundaries.wall]
+type = "slip_wall"

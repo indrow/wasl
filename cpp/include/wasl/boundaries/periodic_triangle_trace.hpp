@@ -15,11 +15,14 @@
 namespace wasl {
 
 // Donor element and basis values per [face][edge quadrature point]; interior
-// faces keep invalid_element donors.
+// faces keep invalid_element donors. A default-constructed trace has no donors
+// and describes a mesh without periodic boundaries.
 struct PeriodicTriangleTrace {
   std::vector<std::int32_t> elements;
   std::vector<double> basis;
   int point_count = 0;
+  double period_x = 0.0;
+  double period_y = 0.0;
 };
 
 // Throws when the boundary is not an axis-aligned box or a donor is missing.

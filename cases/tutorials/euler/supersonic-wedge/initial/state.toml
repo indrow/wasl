@@ -1,0 +1,10 @@
+format_version = 1
+representation = "primitive"
+
+# Mach 2.5: the free-stream sound speed is 1.
+[[regions]]
+name = "free_stream"
+where = "default"
+density = 1.4
+velocity = [2.5, 0.0]
+pressure = 1.0

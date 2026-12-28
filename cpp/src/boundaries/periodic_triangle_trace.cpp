@@ -47,6 +47,8 @@ PeriodicTriangleTrace periodic_triangle_trace(const TriangleMesh &mesh, int poly
   result.elements.assign(mesh.faces.size() * point_count, invalid_element);
   result.basis.assign(mesh.faces.size() * point_count * mode_count, 0.0);
   result.point_count = point_count;
+  result.period_x = box.width();
+  result.period_y = box.height();
   for (std::size_t face_index = 0; face_index < mesh.faces.size(); ++face_index) {
     const auto &face = mesh.faces[face_index];
     if (!face.is_boundary())

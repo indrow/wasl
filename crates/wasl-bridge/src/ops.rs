@@ -27,11 +27,13 @@ pub fn export_checkpoint(checkpoint: &Path, mesh: &Path, output: &Path) -> Resul
 }
 
 /// Boundary conditions as parallel arrays for the bridge, in name order. Kind
-/// codes follow `wasl::BoundaryKind` in C++.
+/// codes follow `wasl::BoundaryKind` in C++. Scalar inflow uses `values`; Euler
+/// inflow uses `states`, packed (density, velocity x, velocity y, pressure).
 struct BoundaryArrays {
     names: Vec<String>,
     kinds: Vec<u8>,
     values: Vec<f64>,
+    states: Vec<f64>,
 }
 
 impl BoundaryArrays {
@@ -40,6 +42,7 @@ impl BoundaryArrays {
             names: Vec::new(),
             kinds: Vec::new(),
             values: Vec::new(),
+            states: Vec::new(),
         };
         for (name, boundary) in &config.boundaries {
             arrays.names.push(name.clone());
@@ -47,9 +50,17 @@ impl BoundaryArrays {
                 "periodic" => 0,
                 "inflow" => 1,
                 "outflow" => 2,
+                "slip_wall" => 3,
                 _ => unreachable!("check_run_support rejects other boundary types"),
             });
             arrays.values.push(boundary.value.unwrap_or(0.0));
+            let velocity = boundary.velocity.as_deref().unwrap_or(&[]);
+            arrays.states.extend_from_slice(&[
+                boundary.density.unwrap_or(0.0),
+                velocity.first().copied().unwrap_or(0.0),
+                velocity.get(1).copied().unwrap_or(0.0),
+                boundary.pressure.unwrap_or(0.0),
+            ]);
         }
         arrays
     }
@@ -73,6 +84,8 @@ pub fn run_case(
                 "default" => 0.0,
                 "interval" => 1.0,
                 "circle" => 2.0,
+                "sine" => 3.0,
+                "vortex" => 4.0,
                 _ => unreachable!(),
             };
             let velocity = region.velocity.as_ref().unwrap();
@@ -87,12 +100,14 @@ pub fn run_case(
                 velocity[0],
                 velocity.get(1).copied().unwrap_or(0.0),
                 region.pressure.unwrap(),
+                region.value.or(region.strength).unwrap_or(0.0),
             ]);
         }
         return ffi::run_euler_case(
             &mesh.to_string_lossy(),
             &output.to_string_lossy(),
             &restart.unwrap_or(Path::new("")).to_string_lossy(),
+            config.parallel.kind == "mpi",
             config.limiting.enabled,
             config.limiting.sensor_threshold,
             config.limiting.density_floor,
@@ -111,7 +126,7 @@ pub fn run_case(
             &regions,
             &boundaries.names,
             &boundaries.kinds,
-            &boundaries.values,
+            &boundaries.states,
         )
         .map_err(|e| format!("run: {e}"));
     }
@@ -135,12 +150,13 @@ pub fn run_case(
                     region.value.unwrap(),
                 ]);
             }
-            "circle" => {
+            "circle" | "cone" => {
                 circles.extend_from_slice(&[
                     region.center.as_ref().unwrap()[0],
                     region.center.as_ref().unwrap()[1],
                     region.radius.unwrap(),
                     region.value.unwrap(),
+                    f64::from(u8::from(region.where_ == "cone")),
                 ]);
             }
             "sine" => match initial_sine {
@@ -152,6 +168,7 @@ pub fn run_case(
             _ => unreachable!(),
         }
     }
+    let rotation = config.equation.rotation.as_ref();
     ffi::run_scalar_advection_case(
         &mesh.to_string_lossy(),
         &output.to_string_lossy(),
@@ -161,6 +178,9 @@ pub fn run_case(
         config.dg.polynomial_order as i32,
         config.equation.velocity[0],
         config.equation.velocity.get(1).copied().unwrap_or(0.0),
+        rotation.map_or(0.0, |value| value.angular_velocity),
+        rotation.map_or(0.0, |value| value.center[0]),
+        rotation.map_or(0.0, |value| value.center[1]),
         config.time.cfl,
         config.run.start_time,
         config.run.end_time,
@@ -191,17 +211,11 @@ pub fn check_run_support(config: &EffectiveConfig) -> Result<(), String> {
         );
     }
     for (name, boundary) in &config.boundaries {
-        let serial_line = config.equation.dimensions == 1 && config.parallel.kind == "none";
-        let scalar = config.equation.kind == "scalar_advection";
-        let supported = match boundary.kind.as_str() {
-            "periodic" => true,
-            "outflow" => serial_line,
-            "inflow" => serial_line && scalar,
-            _ => false,
-        };
-        if !supported {
+        let open = config.parallel.kind == "none"
+            && (config.equation.kind == "euler" || config.equation.dimensions == 1);
+        if boundary.kind != "periodic" && !open {
             return Err(format!(
-                "boundaries.{name}.type: {:?} dispatch is unsupported here; serial 1D cases support outflow, scalar advection also inflow, and other cases periodic only",
+                "boundaries.{name}.type: {:?} dispatch is unsupported here; MPI cases and 2D scalar advection support periodic boundaries only",
                 boundary.kind
             ));
         }
@@ -209,37 +223,16 @@ pub fn check_run_support(config: &EffectiveConfig) -> Result<(), String> {
     if config.parallel.kind == "mpi" && !cfg!(feature = "mpi") {
         return Err("run: MPI case requires building wasl-cli with --features mpi".into());
     }
-    if config.equation.kind == "euler" && config.parallel.kind == "mpi" {
-        return Err("run: case-level Euler with MPI is not implemented".into());
+    if config.parallel.kind == "mpi"
+        && !matches!(
+            (config.equation.kind.as_str(), config.equation.dimensions),
+            ("scalar_advection", 1) | ("euler", 2)
+        )
+    {
+        return Err("run: MPI cases support 1D scalar advection and 2D Euler only".into());
     }
     if config.equation.kind == "scalar_advection" && config.limiting.enabled {
         return Err("run: scalar-advection case limiting is not implemented".into());
-    }
-    for region in &config.regions {
-        match (
-            config.equation.kind.as_str(),
-            config.equation.dimensions,
-            region.where_.as_str(),
-        ) {
-            ("euler", _, "default") | ("euler", 1, "interval") | ("euler", 2, "circle") => {}
-            ("euler", 1, _) => {
-                return Err("initial.regions: 1D Euler dispatch supports intervals only".into())
-            }
-            ("euler", 2, _) => {
-                return Err("initial.regions: 2D Euler dispatch supports circles only".into())
-            }
-            ("scalar_advection", _, "default")
-            | ("scalar_advection", 1, "interval")
-            | ("scalar_advection", 1, "sine")
-            | ("scalar_advection", 2, "circle") => {}
-            ("scalar_advection", 1, _) => {
-                return Err("initial.regions: 1D dispatch supports intervals and sine only".into())
-            }
-            ("scalar_advection", 2, _) => {
-                return Err("initial.regions: 2D dispatch supports circles only".into())
-            }
-            _ => unreachable!(),
-        }
     }
     if config
         .regions
